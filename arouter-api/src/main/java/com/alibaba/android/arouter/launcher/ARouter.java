@@ -7,6 +7,7 @@ import android.net.Uri;
 import com.alibaba.android.arouter.exception.InitException;
 import com.alibaba.android.arouter.facade.Postcard;
 import com.alibaba.android.arouter.facade.callback.NavigationCallback;
+import com.alibaba.android.arouter.facade.callback.NavigationLauncher;
 import com.alibaba.android.arouter.facade.model.RouteMeta;
 import com.alibaba.android.arouter.facade.template.ILogger;
 import com.alibaba.android.arouter.facade.template.IRouteGroup;
@@ -164,6 +165,21 @@ public final class ARouter {
     }
 
     /**
+     * Check whether a path is registered without navigating to its destination.
+     *
+     * <p>This query honors {@link com.alibaba.android.arouter.facade.service.PathReplaceService}
+     * and loads route-group metadata on demand. It does not launch a page, execute interceptors,
+     * or instantiate the provider referenced by the queried path. Invalid paths return
+     * {@code false}.</p>
+     *
+     * @param path route path
+     * @return {@code true} when the path is registered in the current process
+     */
+    public boolean hasRoute(String path) {
+        return _ARouter.getInstance().hasRoute(path);
+    }
+
+    /**
      * Launch the navigation by type
      *
      * @param service interface of service
@@ -184,6 +200,20 @@ public final class ARouter {
      */
     public Object navigation(Context mContext, Postcard postcard, int requestCode, NavigationCallback callback) {
         return _ARouter.getInstance().navigation(mContext, postcard, requestCode, callback);
+    }
+
+    /**
+     * Launch the navigation through a caller-owned activity launcher.
+     *
+     * @param mContext context used for route completion and pretreatment
+     * @param postcard route meta
+     * @param launcher caller-owned activity launcher
+     * @param callback navigation lifecycle callback
+     * @return provider or fragment instance for non-activity routes; otherwise {@code null}
+     */
+    public Object navigation(Context mContext, Postcard postcard, NavigationLauncher launcher,
+                             NavigationCallback callback) {
+        return _ARouter.getInstance().navigation(mContext, postcard, -1, launcher, callback);
     }
 
     /**

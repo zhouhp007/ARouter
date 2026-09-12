@@ -6,6 +6,7 @@ apply plugin: 'kotlin-android-extensions'
 kapt {
     arguments {
         arg("AROUTER_MODULE_NAME", project.getName())
+        arg("AROUTER_GENERATE_DOC", "enable")
     }
 }
 
@@ -13,9 +14,9 @@ dependencies {
     implementation project(':arouter-api')
     implementation project(':arouter-annotation')
     kapt project(':arouter-compiler')
-    implementation "com.android.support:appcompat-v7:${SUPPORT_LIB_VERSION}"
+    implementation "androidx.appcompat:appcompat:${ANDROIDX_APPCOMPAT_VERSION}"
     implementation "org.jetbrains.kotlin:kotlin-stdlib-jdk7:$kotlin_version"
-    implementation 'com.android.support.constraint:constraint-layout:1.1.3'
+    implementation "androidx.constraintlayout:constraintlayout:${ANDROIDX_CONSTRAINTLAYOUT_VERSION}"
 }
 android {
     compileSdkVersion Integer.parseInt(COMPILE_SDK_VERSION)
@@ -40,4 +41,34 @@ android {
 
         lintOptions { abortOnError false }
     }
+}
+
+def routeDocModuleName = project.name.replaceAll("[^0-9a-zA-Z_]+", "")
+def debugRouteDoc = file("$buildDir/generated/source/kapt/debug/com/alibaba/android/arouter/docs/arouter-map-of-${routeDocModuleName}.json")
+def requiredDebugRoutes = [
+        "/kotlin/test",
+        "/kotlin/service/pretreatment"
+]
+
+def verifyKaptRouteDoc = tasks.create("verifyKaptRouteDoc") {
+    group = "verification"
+    description = "Verifies that KAPT generated the Kotlin demo route document."
+    dependsOn "kaptDebugKotlin"
+
+    doLast {
+        if (!debugRouteDoc.isFile()) {
+            throw new GradleException("KAPT route document was not generated: $debugRouteDoc")
+        }
+
+        String routeDoc = debugRouteDoc.getText("UTF-8")
+        requiredDebugRoutes.each { String path ->
+            if (!routeDoc.contains("\"path\": \"$path\"")) {
+                throw new GradleException("KAPT route document is missing path [$path]: $debugRouteDoc")
+            }
+        }
+    }
+}
+
+afterEvaluate {
+    tasks.getByName("check").dependsOn verifyKaptRouteDoc
 }

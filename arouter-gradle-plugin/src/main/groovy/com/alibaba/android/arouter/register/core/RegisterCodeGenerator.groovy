@@ -2,7 +2,6 @@ package com.alibaba.android.arouter.register.core
 
 import com.alibaba.android.arouter.register.utils.Logger
 import com.alibaba.android.arouter.register.utils.ScanSetting
-import org.apache.commons.io.IOUtils
 import org.objectweb.asm.*
 
 import java.util.jar.JarEntry
@@ -14,18 +13,17 @@ import java.util.zip.ZipEntry
  * @author billy.qi email: qiyilike@163.com
  */
 class RegisterCodeGenerator {
-    ScanSetting extension
+    private final Collection<String> registrations
 
-    private RegisterCodeGenerator(ScanSetting extension) {
-        this.extension = extension
+    private RegisterCodeGenerator(Collection<String> registrations) {
+        this.registrations = new TreeSet<String>(registrations)
     }
 
-    static void insertInitCodeTo(ScanSetting registerSetting) {
-        if (registerSetting != null && !registerSetting.classList.isEmpty()) {
-            RegisterCodeGenerator processor = new RegisterCodeGenerator(registerSetting)
-            File file = RegisterTransform.fileContainsInitClass
-            if (file.getName().endsWith('.jar'))
-                processor.insertInitCodeIntoJarFile(file)
+    static void insertInitCodeTo(Collection<String> registrations, File file) {
+        if (registrations != null && !registrations.isEmpty() && file != null &&
+                file.getName().endsWith('.jar')) {
+            RegisterCodeGenerator processor = new RegisterCodeGenerator(registrations)
+            processor.insertInitCodeIntoJarFile(file)
         }
     }
 
@@ -56,7 +54,7 @@ class RegisterCodeGenerator {
                     def bytes = referHackWhenInit(inputStream)
                     jarOutputStream.write(bytes)
                 } else {
-                    jarOutputStream.write(IOUtils.toByteArray(inputStream))
+                    jarOutputStream.write(inputStream.bytes)
                 }
                 inputStream.close()
                 jarOutputStream.closeEntry()
@@ -76,7 +74,7 @@ class RegisterCodeGenerator {
     private byte[] referHackWhenInit(InputStream inputStream) {
         ClassReader cr = new ClassReader(inputStream)
         ClassWriter cw = new ClassWriter(cr, 0)
-        ClassVisitor cv = new MyClassVisitor(Opcodes.ASM5, cw)
+        ClassVisitor cv = new MyClassVisitor(ScanSetting.ASM_API, cw)
         cr.accept(cv, ClassReader.EXPAND_FRAMES)
         return cw.toByteArray()
     }
@@ -97,7 +95,7 @@ class RegisterCodeGenerator {
             MethodVisitor mv = super.visitMethod(access, name, desc, signature, exceptions)
             //generate code into this method
             if (name == ScanSetting.GENERATE_TO_METHOD_NAME) {
-                mv = new RouteMethodVisitor(Opcodes.ASM5, mv)
+                mv = new RouteMethodVisitor(ScanSetting.ASM_API, mv)
             }
             return mv
         }
@@ -113,7 +111,7 @@ class RegisterCodeGenerator {
         void visitInsn(int opcode) {
             //generate code before return
             if ((opcode >= Opcodes.IRETURN && opcode <= Opcodes.RETURN)) {
-                extension.classList.each { name ->
+                registrations.each { name ->
                     name = name.replaceAll("/", ".")
                     mv.visitLdcInsn(name)//类名
                     // generate invoke register method into LogisticsCenter.loadRouterMap()

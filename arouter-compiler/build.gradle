@@ -6,17 +6,21 @@ compileJava {
 }
 
 dependencies {
-    implementation 'com.alibaba:arouter-annotation:1.0.6'
+    // Compile and test against the annotation model in this checkout so
+    // coordinated model changes cannot silently use the last published jar.
+    implementation project(':arouter-annotation')
 
     annotationProcessor 'com.google.auto.service:auto-service:1.0-rc7'
     compileOnly 'com.google.auto.service:auto-service-annotations:1.0-rc7'
 
     implementation 'com.squareup:javapoet:1.8.0'
 
-    implementation 'org.apache.commons:commons-lang3:3.5'
-    implementation 'org.apache.commons:commons-collections4:4.1'
+    implementation("com.google.code.gson:gson:$gson_version") {
+        exclude group: 'com.google.errorprone', module: 'error_prone_annotations'
+    }
 
-    implementation 'com.alibaba:fastjson:1.2.69'
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'com.google.testing.compile:compile-testing:0.21.0'
 }
 
 apply from: rootProject.file('gradle/publish.gradle')

@@ -4,11 +4,11 @@
 
 [中文文档](https://github.com/alibaba/ARouter/blob/master/README_CN.md)
 
-##### [![Join the chat at https://gitter.im/alibaba/ARouter](https://badges.gitter.im/alibaba/ARouter.svg)](https://gitter.im/alibaba/ARouter?utm_source=badge&utm_medium=badge&utm_campaign=pr-badge&utm_content=badge) [![Hex.pm](https://img.shields.io/hexpm/l/plug.svg)](https://www.apache.org/licenses/LICENSE-2.0)
+##### [![Join the chat at https://gitter.im/alibaba/ARouter](https://badges.gitter.im/alibaba/ARouter.svg)](https://gitter.im/alibaba/ARouter?utm_source=badge&utm_medium=badge&utm_campaign=pr-badge&utm_content=badge) [![Hex.pm](https://img.shields.io/hexpm/l/plug.svg)](https://www.apache.org/licenses/LICENSE-2.0) [![Build](https://github.com/alibaba/ARouter/actions/workflows/build.yml/badge.svg?branch=master)](https://github.com/alibaba/ARouter/actions/workflows/build.yml)
 
 ---
 
-#### Lastest version
+#### Latest version
 
 module|arouter-api|arouter-compiler|arouter-register|arouter-idea-plugin
 ---|---|---|---|---
@@ -16,7 +16,7 @@ version|[![Download](https://maven-badges.herokuapp.com/maven-central/com.alibab
 
 #### Demo
 
-##### [Demo apk](https://github.com/alibaba/ARouter/blob/develop/demo/arouter-demo-1.5.2.apk)、[Demo Gif](https://raw.githubusercontent.com/alibaba/ARouter/master/demo/arouter-demo.gif)
+##### [Demo apk](https://github.com/alibaba/ARouter/blob/master/demo/arouter-demo-1.5.2.apk)、[Demo Gif](https://raw.githubusercontent.com/alibaba/ARouter/master/demo/arouter-demo.gif)
 
 #### I. Feature
 1. **Supports direct parsing of standard URLs for jumps and automatic injection of parameters into target pages**
@@ -43,6 +43,15 @@ version|[![Download](https://maven-badges.herokuapp.com/maven-central/com.alibab
 4. Cross-module communication, decouple components by IoC
 
 #### III. Configuration
+The current development line uses AndroidX natively. Applications consuming it must enable
+`android.useAndroidX=true`; ARouter itself does not require Jetifier. Projects that still use
+the legacy Support Library should remain on an ARouter 1.x release until the application has
+migrated to AndroidX. The namespace change is a source and binary compatibility boundary, so
+its release will be handled as a major-version change.
+
+ARouter's runtime keeps `minSdkVersion=14`. The demo application and its Gson-based
+`module-java` use `minSdkVersion=21`; Gson is not an ARouter runtime dependency.
+
 1. Adding dependencies and configurations
     ``` gradle
     android {
@@ -55,6 +64,9 @@ version|[![Download](https://maven-badges.herokuapp.com/maven-central/com.alibab
             }
         }
     }
+
+    // Required by the current AndroidX development line.
+    // gradle.properties: android.useAndroidX=true
 
     dependencies {
         // Replace with the latest version
@@ -75,6 +87,10 @@ version|[![Download](https://maven-badges.herokuapp.com/maven-central/com.alibab
         ...
     }
     ```
+
+    Static route paths must be unique within one module. `Route.priority` is copied into route
+    metadata; it is not an override rule and does not select between destinations that declare
+    the same path.
 
 3. Initialize the SDK
     ``` java
@@ -104,6 +120,12 @@ version|[![Download](https://maven-badges.herokuapp.com/maven-central/com.alibab
     -keep public class com.alibaba.android.arouter.facade.**{*;}
     -keep class * implements com.alibaba.android.arouter.facade.template.ISyringe{*;}
 
+    # Injector class names are derived from the target class name at runtime.
+    # Current arouter-api artifacts package this rule automatically; keep it for older/custom setups.
+    -keep,allowoptimization,allowshrinking class * {
+        @com.alibaba.android.arouter.facade.annotation.Autowired <fields>;
+    }
+
     # If you use the byType method to obtain Service, add the following rules to protect the interface:
     -keep interface * implements com.alibaba.android.arouter.facade.template.IProvider
 
@@ -130,10 +152,14 @@ version|[![Download](https://maven-badges.herokuapp.com/maven-central/com.alibab
     Optional, use the registration plugin provided by the ARouter to automatically load the routing table(power by [AutoRegister](https://github.com/luckybilly/AutoRegister)). By default, the ARouter will scanned the dex files .
     Performing an auto-registration via the gradle plugin can shorten the initialization time , it should be noted that the plugin must be used with api above 1.3.0!
 
+    With Android Gradle Plugin 7.4 or newer, the registration plugin uses the public Scoped Artifacts API and supports Gradle Configuration Cache. Older AGP versions use the legacy Transform API and cannot provide reliable Configuration Cache reuse.
+
 7. use ide plugin for quick navigation to target class (Optional)
 
     Search for `ARouter Helper` in the Android Studio plugin market, or directly download the `arouter-idea-plugin` zip installation package listed in the `Latest version` above the documentation, after installation
-    plugin without any settings, U can find an icon at the beginning of the jump code. (![navigation](https://raw.githubusercontent.com/alibaba/ARouter/develop/arouter-idea-plugin/src/main/resources/icon/outline_my_location_black_18dp.png)) click the icon to jump to the target class that identifies the path in the code.
+    plugin without any settings, U can find an icon at the beginning of the jump code. (![navigation](https://raw.githubusercontent.com/alibaba/ARouter/master/arouter-idea-plugin/src/main/resources/icon/outline_my_location_black_18dp.png)) click the icon to jump to the target class that identifies the path in the code.
+
+    The current plugin recognizes Java and Kotlin `ARouter.getInstance().build(...)` calls whose paths are string literals or compile-time constants, and it can navigate to `@Route` destinations.
 
 #### IV. Advanced usage
 1. Jump via URL
@@ -237,6 +263,17 @@ version|[![Download](https://maven-badges.herokuapp.com/maven-central/com.alibab
     }
     ```
 
+    An interceptor must complete each request exactly once. When redirecting to a login route,
+    terminate the original request and normally bypass the same interceptor chain for the redirect:
+    ``` java
+    callback.onInterrupt(new IllegalStateException("Login is required"));
+    ARouter.getInstance()
+        .build("/account/login")
+        .greenChannel()
+        .navigation(postcard.getContext());
+    ```
+    Omitting both callback methods leaves the original navigation pending until its timeout.
+
 4. Processing jump results
     ``` java
     // U can get the result of a single jump
@@ -251,6 +288,10 @@ version|[![Download](https://maven-badges.herokuapp.com/maven-central/com.alibab
         ...
         }
     });
+
+    // Check the current route table without launching the destination.
+    // The route group is loaded lazily; invalid or unavailable paths return false.
+    boolean available = ARouter.getInstance().hasRoute("/test/1");
     ```
 
 5. Custom global demotion strategy
@@ -384,6 +425,24 @@ annotation，**Only the routing information of the same group can be registered 
     // The first parameter must be Activity and the second parameter is RequestCode
     ARouter.getInstance().build("/home/main", "ap").navigation(this, 5);
 
+    // Activity Result API: register this launcher unconditionally as an Activity/Fragment field.
+    private final ActivityResultLauncher<Intent> resultLauncher =
+        registerForActivityResult(
+            new ActivityResultContracts.StartActivityForResult(),
+            result -> {
+                // Handle result.getResultCode() and result.getData()
+            });
+
+    // ARouter completes the Intent and delegates the launch; the caller owns lifecycle and result handling.
+    ARouter.getInstance()
+        .build("/home/main")
+        .navigation(this, new NavigationLauncher() {
+            @Override
+            public void launch(Intent intent) {
+                resultLauncher.launch(intent);
+            }
+        }, null);
+
     // Pass Bundle directly
     Bundle params = new Bundle();
     ARouter.getInstance()
@@ -391,11 +450,15 @@ annotation，**Only the routing information of the same group can be registered 
         .with(params)
         .navigation();
 
-    // Set Flag
+    // Task-stack flags depend on the launch Context. For REORDER_TO_FRONT in the current task,
+    // pass the current Activity explicitly. Calling navigation() without a Context uses the
+    // application Context, so Android requires ARouter to also add FLAG_ACTIVITY_NEW_TASK.
     ARouter.getInstance()
         .build("/home/main")
-        .withFlags();
-        .navigation();
+        .withFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+        .navigation(this);
+
+    // When comparing with a direct startActivity call, use the same Context and final flags.
 
     // For fragment
     Fragment fragment = (Fragment) ARouter.getInstance().build("/test/fragment").navigation();
@@ -470,6 +533,7 @@ annotation，**Only the routing information of the same group can be registered 
     ```
 
 5. Generate router doc
+    Java modules using `annotationProcessor`:
     ``` gradle
     // Edit build.gradle, add option 'AROUTER_GENERATE_DOC = enable'
     // Doc file : build/generated/source/apt/(debug or release)/com/alibaba/android/arouter/docs/arouter-map-of-${moduleName}.json
@@ -484,6 +548,42 @@ annotation，**Only the routing information of the same group can be registered 
         }
     }
     ```
+
+    Kotlin modules must pass the same option through KAPT instead of
+    `javaCompileOptions`. The generated file is under `build/generated/source/kapt/<variant>/`.
+    The processor removes non-alphanumeric characters (except `_`) from the module name used in
+    the file name; for example, `module-kotlin` produces `arouter-map-of-modulekotlin.json`.
+    ``` gradle
+    apply plugin: 'kotlin-kapt'
+
+    kapt {
+        arguments {
+            arg("AROUTER_MODULE_NAME", project.name)
+            arg("AROUTER_GENERATE_DOC", "enable")
+        }
+    }
+    ```
+
+    With `build.gradle.kts`:
+    ``` kotlin
+    plugins {
+        kotlin("kapt")
+    }
+
+    dependencies {
+        implementation("com.alibaba:arouter-api:x.x.x")
+        kapt("com.alibaba:arouter-compiler:x.x.x")
+    }
+
+    kapt {
+        arguments {
+            arg("AROUTER_MODULE_NAME", project.name)
+            arg("AROUTER_GENERATE_DOC", "enable")
+        }
+    }
+    ```
+    Do not replace the `kapt` dependency with `annotationProcessor`: javac processors do not
+    receive annotations declared on Kotlin sources.
 
 #### VI. Other
 
@@ -522,6 +622,7 @@ annotation，**Only the routing information of the same group can be registered 
     kapt {
         arguments {
             arg("AROUTER_MODULE_NAME", project.getName())
+            arg("AROUTER_GENERATE_DOC", "enable") // Optional: generate the route document.
         }
     }
 
@@ -531,6 +632,10 @@ annotation，**Only the routing information of the same group can be registered 
         ...
     }
     ```
+
+    A separate [KSP2 development compiler](arouter-compiler-ksp/README.md) supports
+    routes, providers, Autowired and Interceptor. It is not published; review its
+    Kotlin field requirements and tested toolchain before migrating a module.
 
 #### VII. Communication
 

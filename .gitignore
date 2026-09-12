@@ -27,6 +27,7 @@ proguard/
 
 # IDEA Files
 .idea
+.intellijPlatform/
 *.iml
 /*.ipr
 /*.iws
@@ -46,3 +47,6 @@ app/src/main/res/drawable/yw_1222.jpg
 .DS_Store
 
 map.txt
+
+# Python benchmark tooling
+__pycache__/

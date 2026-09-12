@@ -1,15 +1,18 @@
 package com.alibaba.android.arouter.compiler.processor;
 
 import com.alibaba.android.arouter.compiler.entity.RouteDoc;
+import com.alibaba.android.arouter.compiler.entity.RouteMeta;
+import com.alibaba.android.arouter.compiler.utils.CollectionUtils;
 import com.alibaba.android.arouter.compiler.utils.Consts;
+import com.alibaba.android.arouter.compiler.utils.MapUtils;
+import com.alibaba.android.arouter.compiler.utils.StringUtils;
 import com.alibaba.android.arouter.facade.annotation.Autowired;
 import com.alibaba.android.arouter.facade.annotation.Route;
 import com.alibaba.android.arouter.facade.enums.RouteType;
 import com.alibaba.android.arouter.facade.enums.TypeKind;
-import com.alibaba.android.arouter.facade.model.RouteMeta;
-import com.alibaba.fastjson.JSON;
-import com.alibaba.fastjson.serializer.SerializerFeature;
 import com.google.auto.service.AutoService;
+import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
 import com.squareup.javapoet.ClassName;
 import com.squareup.javapoet.JavaFile;
 import com.squareup.javapoet.MethodSpec;
@@ -17,10 +20,6 @@ import com.squareup.javapoet.ParameterSpec;
 import com.squareup.javapoet.ParameterizedTypeName;
 import com.squareup.javapoet.TypeSpec;
 import com.squareup.javapoet.WildcardTypeName;
-
-import org.apache.commons.collections4.CollectionUtils;
-import org.apache.commons.collections4.MapUtils;
-import org.apache.commons.lang3.StringUtils;
 
 import java.io.IOException;
 import java.io.Writer;
@@ -71,8 +70,11 @@ import static javax.lang.model.element.Modifier.PUBLIC;
 @AutoService(Processor.class)
 @SupportedAnnotationTypes({ANNOTATION_TYPE_ROUTE, ANNOTATION_TYPE_AUTOWIRED})
 public class RouteProcessor extends BaseProcessor {
-    private Map<String, Set<RouteMeta>> groupMap = new HashMap<>(); // ModuleName and routeMeta.
-    private Map<String, String> rootMap = new TreeMap<>();  // Map of root metas, used for generate class file in order.
+    private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
+
+    private final Map<String, Set<RouteMeta>> groupMap = new HashMap<>(); // ModuleName and routeMeta.
+    private final Map<String, String> rootMap = new TreeMap<>();  // Map of root metas, used for generate class file in order.
+    private final Map<String, RouteMeta> routePathMap = new HashMap<>();
 
     private TypeMirror iProvider = null;
     private Writer docWriter;       // Writer used for write doc
@@ -81,21 +83,25 @@ public class RouteProcessor extends BaseProcessor {
     public synchronized void init(ProcessingEnvironment processingEnv) {
         super.init(processingEnv);
 
-        if (generateDoc) {
-            try {
-                docWriter = mFiler.createResource(
-                        StandardLocation.SOURCE_OUTPUT,
-                        PACKAGE_OF_GENERATE_DOCS,
-                        "arouter-map-of-" + moduleName + ".json"
-                ).openWriter();
-            } catch (IOException e) {
-                logger.error("Create doc writer failed, because " + e.getMessage());
-            }
-        }
-
-        iProvider = elementUtils.getTypeElement(Consts.IPROVIDER).asType();
+        iProvider = getTypeMirror(Consts.IPROVIDER);
 
         logger.info(">>> RouteProcessor init. <<<");
+    }
+
+    private synchronized Writer getOrCreateDocWriter() {
+        if (docWriter != null) {
+            return docWriter;
+        }
+        try {
+            docWriter = mFiler.createResource(
+                StandardLocation.SOURCE_OUTPUT,
+                PACKAGE_OF_GENERATE_DOCS,
+                "arouter-map-of-" + moduleName + ".json"
+            ).openWriter();
+        } catch (IOException e) {
+            logger.error("Create doc writer failed, because " + e.getMessage());
+        }
+        return docWriter;
     }
 
     /**
@@ -129,15 +135,16 @@ public class RouteProcessor extends BaseProcessor {
 
             rootMap.clear();
 
-            TypeMirror type_Activity = elementUtils.getTypeElement(ACTIVITY).asType();
-            TypeMirror type_Service = elementUtils.getTypeElement(SERVICE).asType();
-            TypeMirror fragmentTm = elementUtils.getTypeElement(FRAGMENT).asType();
-            TypeMirror fragmentTmV4 = elementUtils.getTypeElement(Consts.FRAGMENT_V4).asType();
+            TypeMirror type_Activity = getTypeMirror(ACTIVITY);
+            TypeMirror type_Service = getTypeMirror(SERVICE);
+            TypeMirror fragmentTm = getTypeMirror(FRAGMENT);
+            TypeMirror fragmentTmV4 = getTypeMirror(Consts.FRAGMENT_V4);
+            TypeMirror fragmentTmAndroidX = getTypeMirror(Consts.FRAGMENT_ANDROIDX);
 
             // Interface of ARouter
             TypeElement type_IRouteGroup = elementUtils.getTypeElement(IROUTE_GROUP);
             TypeElement type_IProviderGroup = elementUtils.getTypeElement(IPROVIDER_GROUP);
-            ClassName routeMetaCn = ClassName.get(RouteMeta.class);
+            ClassName routeMetaCn = ClassName.get(com.alibaba.android.arouter.facade.model.RouteMeta.class);
             ClassName routeTypeCn = ClassName.get(RouteType.class);
 
             /*
@@ -161,7 +168,7 @@ public class RouteProcessor extends BaseProcessor {
             ParameterizedTypeName inputMapTypeOfGroup = ParameterizedTypeName.get(
                     ClassName.get(Map.class),
                     ClassName.get(String.class),
-                    ClassName.get(RouteMeta.class)
+                    ClassName.get(com.alibaba.android.arouter.facade.model.RouteMeta.class)
             );
 
             /*
@@ -186,27 +193,31 @@ public class RouteProcessor extends BaseProcessor {
                 RouteMeta routeMeta;
 
                 // Activity or Fragment
-                if (types.isSubtype(tm, type_Activity) || types.isSubtype(tm, fragmentTm) || types.isSubtype(tm, fragmentTmV4)) {
+                boolean isActivity = isSubtypeOf(tm, type_Activity);
+                boolean isFragment = isSubtypeOf(tm, fragmentTm)
+                        || isSubtypeOf(tm, fragmentTmV4)
+                        || isSubtypeOf(tm, fragmentTmAndroidX);
+                if (isActivity || isFragment) {
                     // Get all fields annotation by @Autowired
                     Map<String, Integer> paramsType = new HashMap<>();
                     Map<String, Autowired> injectConfig = new HashMap<>();
                     injectParamCollector(element, paramsType, injectConfig);
 
-                    if (types.isSubtype(tm, type_Activity)) {
+                    if (isActivity) {
                         // Activity
                         logger.info(">>> Found activity route: " + tm.toString() + " <<<");
                         routeMeta = new RouteMeta(route, element, RouteType.ACTIVITY, paramsType);
                     } else {
                         // Fragment
                         logger.info(">>> Found fragment route: " + tm.toString() + " <<<");
-                        routeMeta = new RouteMeta(route, element, RouteType.parse(FRAGMENT), paramsType);
+                        routeMeta = new RouteMeta(route, element, RouteType.FRAGMENT, paramsType);
                     }
 
                     routeMeta.setInjectConfig(injectConfig);
-                } else if (types.isSubtype(tm, iProvider)) {         // IProvider
+                } else if (isSubtypeOf(tm, iProvider)) {         // IProvider
                     logger.info(">>> Found provider route: " + tm.toString() + " <<<");
                     routeMeta = new RouteMeta(route, element, RouteType.PROVIDER, null);
-                } else if (types.isSubtype(tm, type_Service)) {           // Service
+                } else if (isSubtypeOf(tm, type_Service)) {           // Service
                     logger.info(">>> Found service route: " + tm.toString() + " <<<");
                     routeMeta = new RouteMeta(route, element, RouteType.parse(SERVICE), null);
                 } else {
@@ -336,9 +347,12 @@ public class RouteProcessor extends BaseProcessor {
 
             // Output route doc
             if (generateDoc) {
-                docWriter.append(JSON.toJSONString(docSource, SerializerFeature.PrettyFormat));
-                docWriter.flush();
-                docWriter.close();
+                Writer docWriter = getOrCreateDocWriter();
+                if (docWriter != null) {
+                    docWriter.append(GSON.toJson(docSource));
+                    docWriter.flush();
+                    docWriter.close();
+                }
             }
 
             // Write provider into disk
@@ -415,12 +429,22 @@ public class RouteProcessor extends BaseProcessor {
     /**
      * Sort metas in group.
      *
-     * @param routeMete metas.
+     * @param routeMeta meta.
      */
-    private void categories(RouteMeta routeMete) {
-        if (routeVerify(routeMete)) {
-            logger.info(">>> Start categories, group = " + routeMete.getGroup() + ", path = " + routeMete.getPath() + " <<<");
-            Set<RouteMeta> routeMetas = groupMap.get(routeMete.getGroup());
+    private void categories(RouteMeta routeMeta) {
+        if (routeVerify(routeMeta)) {
+            RouteMeta existing = routePathMap.get(routeMeta.getPath());
+            if (existing != null) {
+                logger.error("Duplicate route path [" + routeMeta.getPath() + "] found on ["
+                        + existing.getRawType() + "] and [" + routeMeta.getRawType()
+                        + "]. Route priority is metadata and does not select between duplicate paths; "
+                        + "use unique route paths.");
+                return;
+            }
+            routePathMap.put(routeMeta.getPath(), routeMeta);
+
+            logger.info(">>> Start categories, group = " + routeMeta.getGroup() + ", path = " + routeMeta.getPath() + " <<<");
+            Set<RouteMeta> routeMetas = groupMap.get(routeMeta.getGroup());
             if (CollectionUtils.isEmpty(routeMetas)) {
                 Set<RouteMeta> routeMetaSet = new TreeSet<>(new Comparator<RouteMeta>() {
                     @Override
@@ -433,13 +457,13 @@ public class RouteProcessor extends BaseProcessor {
                         }
                     }
                 });
-                routeMetaSet.add(routeMete);
-                groupMap.put(routeMete.getGroup(), routeMetaSet);
+                routeMetaSet.add(routeMeta);
+                groupMap.put(routeMeta.getGroup(), routeMetaSet);
             } else {
-                routeMetas.add(routeMete);
+                routeMetas.add(routeMeta);
             }
         } else {
-            logger.warning(">>> Route meta verify error, group is " + routeMete.getGroup() + " <<<");
+            logger.warning(">>> Route meta verify error, group is " + routeMeta.getGroup() + " <<<");
         }
     }
 

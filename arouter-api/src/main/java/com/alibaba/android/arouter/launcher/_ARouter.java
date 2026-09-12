@@ -8,9 +8,10 @@ import android.content.Intent;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
-import android.support.v4.app.ActivityCompat;
 import android.util.Log;
 import android.widget.Toast;
+
+import androidx.core.app.ActivityCompat;
 
 import com.alibaba.android.arouter.core.InstrumentationHook;
 import com.alibaba.android.arouter.core.LogisticsCenter;
@@ -20,6 +21,7 @@ import com.alibaba.android.arouter.exception.NoRouteFoundException;
 import com.alibaba.android.arouter.facade.Postcard;
 import com.alibaba.android.arouter.facade.callback.InterceptorCallback;
 import com.alibaba.android.arouter.facade.callback.NavigationCallback;
+import com.alibaba.android.arouter.facade.callback.NavigationLauncher;
 import com.alibaba.android.arouter.facade.model.RouteMeta;
 import com.alibaba.android.arouter.facade.service.*;
 import com.alibaba.android.arouter.facade.template.ILogger;
@@ -222,6 +224,20 @@ final class _ARouter {
     }
 
     /**
+     * Check route availability without navigating to the destination.
+     */
+    protected boolean hasRoute(String path) {
+        final Postcard postcard;
+        try {
+            postcard = build(path);
+        } catch (HandlerException invalidPath) {
+            return false;
+        }
+
+        return LogisticsCenter.hasRoute(postcard);
+    }
+
+    /**
      * Extract the default group from path.
      */
     private String extractGroup(String path) {
@@ -282,14 +298,30 @@ final class _ARouter {
      * @param callback    cb
      */
     protected Object navigation(final Context context, final Postcard postcard, final int requestCode, final NavigationCallback callback) {
+        return navigation(context, postcard, requestCode, null, callback);
+    }
+
+    /**
+     * Use router navigation with an optional caller-owned activity launcher.
+     *
+     * @param context     Activity or null.
+     * @param postcard    Route metas
+     * @param requestCode RequestCode
+     * @param launcher    Caller-owned activity launcher
+     * @param callback    cb
+     */
+    protected Object navigation(final Context context, final Postcard postcard, final int requestCode,
+                                final NavigationLauncher launcher, final NavigationCallback callback) {
+        final Context currentContext = resolveNavigationContext(context, mContext);
+
         PretreatmentService pretreatmentService = ARouter.getInstance().navigation(PretreatmentService.class);
-        if (null != pretreatmentService && !pretreatmentService.onPretreatment(context, postcard)) {
+        if (null != pretreatmentService && !pretreatmentService.onPretreatment(currentContext, postcard)) {
             // Pretreatment failed, navigation canceled.
             return null;
         }
 
-        // Set context to postcard.
-        postcard.setContext(null == context ? mContext : context);
+        // Pretreatment and the actual navigation must observe the same effective context.
+        postcard.setContext(currentContext);
 
         try {
             LogisticsCenter.completion(postcard);
@@ -334,13 +366,13 @@ final class _ARouter {
                  */
                 @Override
                 public void onContinue(Postcard postcard) {
-                    _navigation(postcard, requestCode, callback);
+                    _navigation(postcard, requestCode, launcher, callback);
                 }
 
                 /**
                  * Interrupt process, pipeline will be destory when this method called.
                  *
-                 * @param exception Reson of interrupt.
+                 * @param exception Reason of interrupt.
                  */
                 @Override
                 public void onInterrupt(Throwable exception) {
@@ -352,13 +384,34 @@ final class _ARouter {
                 }
             });
         } else {
-            return _navigation(postcard, requestCode, callback);
+            return _navigation(postcard, requestCode, launcher, callback);
         }
 
         return null;
     }
 
-    private Object _navigation(final Postcard postcard, final int requestCode, final NavigationCallback callback) {
+    static Context resolveNavigationContext(Context context, Context applicationContext) {
+        return null == context ? applicationContext : context;
+    }
+
+    static boolean shouldAddNewTaskFlag(Context context, NavigationLauncher launcher) {
+        return null == launcher && !(context instanceof Activity);
+    }
+
+    /**
+     * Android does not allow forwarding an existing result target while requesting a new result.
+     * A legacy requestCode or caller-owned result launcher wins for this launch; the caller's
+     * Postcard remains unchanged.
+     */
+    static int sanitizeActivityFlags(int flags, int requestCode, NavigationLauncher launcher) {
+        if (requestCode >= 0 || null != launcher) {
+            return flags & ~Intent.FLAG_ACTIVITY_FORWARD_RESULT;
+        }
+        return flags;
+    }
+
+    private Object _navigation(final Postcard postcard, final int requestCode,
+                               final NavigationLauncher launcher, final NavigationCallback callback) {
         final Context currentContext = postcard.getContext();
 
         switch (postcard.getType()) {
@@ -368,13 +421,20 @@ final class _ARouter {
                 intent.putExtras(postcard.getExtras());
 
                 // Set flags.
-                int flags = postcard.getFlags();
+                int requestedFlags = postcard.getFlags();
+                int flags = sanitizeActivityFlags(requestedFlags, requestCode, launcher);
+                if (flags != requestedFlags) {
+                    logger.warning(
+                            Consts.TAG,
+                            "FLAG_ACTIVITY_FORWARD_RESULT is incompatible with a result request and has been removed."
+                    );
+                }
                 if (0 != flags) {
                     intent.setFlags(flags);
                 }
 
                 // Non activity, need FLAG_ACTIVITY_NEW_TASK
-                if (!(currentContext instanceof Activity)) {
+                if (shouldAddNewTaskFlag(currentContext, launcher)) {
                     intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                 }
 
@@ -388,7 +448,7 @@ final class _ARouter {
                 runInMainThread(new Runnable() {
                     @Override
                     public void run() {
-                        startActivity(requestCode, currentContext, intent, postcard, callback);
+                        startActivity(requestCode, currentContext, intent, postcard, launcher, callback);
                     }
                 });
 
@@ -403,13 +463,14 @@ final class _ARouter {
                     Object instance = fragmentMeta.getConstructor().newInstance();
                     if (instance instanceof Fragment) {
                         ((Fragment) instance).setArguments(postcard.getExtras());
-                    } else if (instance instanceof android.support.v4.app.Fragment) {
-                        ((android.support.v4.app.Fragment) instance).setArguments(postcard.getExtras());
+                    } else if (instance instanceof androidx.fragment.app.Fragment) {
+                        ((androidx.fragment.app.Fragment) instance).setArguments(postcard.getExtras());
                     }
 
                     return instance;
                 } catch (Exception ex) {
-                    logger.error(Consts.TAG, "Fetch fragment instance error, " + TextUtils.formatStackTrace(ex.getStackTrace()));
+                    logger.error(Consts.TAG, "Fetch fragment instance error, "
+                            + (fragmentMeta == null ? "null" : fragmentMeta.getName()), ex);
                 }
             case METHOD:
             case SERVICE:
@@ -438,8 +499,11 @@ final class _ARouter {
      *
      * @see ActivityCompat
      */
-    private void startActivity(int requestCode, Context currentContext, Intent intent, Postcard postcard, NavigationCallback callback) {
-        if (requestCode >= 0) {  // Need start for result
+    private void startActivity(int requestCode, Context currentContext, Intent intent, Postcard postcard,
+                               NavigationLauncher launcher, NavigationCallback callback) {
+        if (null != launcher) {
+            launcher.launch(intent);
+        } else if (requestCode >= 0) {  // Need start for result
             if (currentContext instanceof Activity) {
                 ActivityCompat.startActivityForResult((Activity) currentContext, intent, requestCode, postcard.getOptionsBundle());
             } else {

@@ -7,6 +7,8 @@ android {
     defaultConfig {
         minSdkVersion Integer.parseInt(MIN_SDK_VERSION)
         targetSdkVersion Integer.parseInt(TARGET_SDK_VERSION)
+        testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
+        consumerProguardFiles 'consumer-rules.pro'
 
         javaCompileOptions {
             annotationProcessorOptions {
@@ -31,9 +33,15 @@ android {
 }
 
 dependencies {
-    annotationProcessor 'com.alibaba:arouter-compiler:1.5.2'
-    api 'com.alibaba:arouter-annotation:1.0.6'
-    implementation "com.android.support:support-v4:${SUPPORT_LIB_VERSION}"
+    annotationProcessor project(':arouter-compiler')
+    api project(':arouter-annotation')
+    api "androidx.core:core:${ANDROIDX_CORE_VERSION}"
+    implementation "androidx.fragment:fragment:${ANDROIDX_FRAGMENT_VERSION}"
+
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.mockito:mockito-core:3.12.4'
+    androidTestImplementation "androidx.test:runner:${ANDROIDX_TEST_RUNNER_VERSION}"
+    androidTestImplementation "androidx.test.ext:junit:${ANDROIDX_TEST_EXT_JUNIT_VERSION}"
 }
 
 apply from: rootProject.file('gradle/publish.gradle')

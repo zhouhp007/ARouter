@@ -55,6 +55,17 @@ public class LogisticsCenter {
     static ThreadPoolExecutor executor;
     private static boolean registerByPlugin;
 
+    static String describeFailure(Throwable failure) {
+        if (failure == null) {
+            return "unknown";
+        }
+
+        String type = failure.getClass().getName();
+        return TextUtils.isEmpty(failure.getMessage())
+                ? type
+                : type + ": " + failure.getMessage();
+    }
+
     /**
      * arouter-auto-register plugin will generate code inside this method
      * call this method to register all Routers, Interceptors and Providers
@@ -193,7 +204,10 @@ public class LogisticsCenter {
                 logger.debug(TAG, String.format(Locale.getDefault(), "LogisticsCenter has already been loaded, GroupIndex[%d], InterceptorIndex[%d], ProviderIndex[%d]", Warehouse.groupsIndex.size(), Warehouse.interceptorsIndex.size(), Warehouse.providersIndex.size()));
             }
         } catch (Exception e) {
-            throw new HandlerException(TAG + "ARouter init logistics center exception! [" + e.getMessage() + "]");
+            throw new HandlerException(
+                    TAG + "ARouter init logistics center exception! [" + describeFailure(e) + "]",
+                    e
+            );
         }
     }
 
@@ -211,6 +225,43 @@ public class LogisticsCenter {
         } else {
             return new Postcard(meta.getPath(), meta.getGroup());
         }
+    }
+
+    /**
+     * Check whether a route is registered in the current process.
+     *
+     * <p>The route's group is loaded on demand so the result does not depend on whether another
+     * navigation has already visited that group. This method only loads route metadata; it does
+     * not instantiate the destination, initialize a provider, or execute interceptors.</p>
+     *
+     * @param postcard postcard containing the resolved path and group
+     * @return {@code true} when the path is registered
+     */
+    public synchronized static boolean hasRoute(Postcard postcard) {
+        if (null == postcard
+                || TextUtils.isEmpty(postcard.getPath())
+                || TextUtils.isEmpty(postcard.getGroup())) {
+            return false;
+        }
+
+        if (Warehouse.routes.containsKey(postcard.getPath())) {
+            return true;
+        }
+
+        if (!Warehouse.groupsIndex.containsKey(postcard.getGroup())) {
+            return false;
+        }
+
+        try {
+            addRouteGroupDynamic(postcard.getGroup(), null);
+        } catch (Exception e) {
+            throw new HandlerException(
+                    TAG + "Fatal exception when loading group meta. [" + describeFailure(e) + "]",
+                    e
+            );
+        }
+
+        return Warehouse.routes.containsKey(postcard.getPath());
     }
 
     /**
@@ -241,7 +292,10 @@ public class LogisticsCenter {
                         logger.debug(TAG, String.format(Locale.getDefault(), "The group [%s] has already been loaded, trigger by [%s]", postcard.getGroup(), postcard.getPath()));
                     }
                 } catch (Exception e) {
-                    throw new HandlerException(TAG + "Fatal exception when loading group meta. [" + e.getMessage() + "]");
+                    throw new HandlerException(
+                            TAG + "Fatal exception when loading group meta. [" + describeFailure(e) + "]",
+                            e
+                    );
                 }
 
                 completion(postcard);   // Reload
@@ -288,7 +342,11 @@ public class LogisticsCenter {
                             instance = provider;
                         } catch (Exception e) {
                             logger.error(TAG, "Init provider failed!", e);
-                            throw new HandlerException("Init provider failed!");
+                            throw new HandlerException(
+                                    "Init provider failed! provider = [" + providerMeta.getName()
+                                            + "], reason = [" + describeFailure(e) + "]",
+                                    e
+                            );
                         }
                     }
                     postcard.setProvider(instance);

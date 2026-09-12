@@ -6,12 +6,14 @@ import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Parcelable;
-import android.support.annotation.Nullable;
-import android.support.annotation.RequiresApi;
-import android.support.v4.app.ActivityOptionsCompat;
 import android.util.SparseArray;
 
+import androidx.annotation.Nullable;
+import androidx.annotation.RequiresApi;
+import androidx.core.app.ActivityOptionsCompat;
+
 import com.alibaba.android.arouter.facade.callback.NavigationCallback;
+import com.alibaba.android.arouter.facade.callback.NavigationLauncher;
 import com.alibaba.android.arouter.facade.model.RouteMeta;
 import com.alibaba.android.arouter.facade.service.SerializationService;
 import com.alibaba.android.arouter.facade.template.IProvider;
@@ -103,9 +105,11 @@ public final class Postcard extends RouteMeta {
     }
 
     /**
-     * Set timeout of navigation this time.
+     * Set the total interceptor-chain timeout for this navigation, in seconds.
+     * Configure it before calling {@code navigation}; it is not a per-interceptor
+     * timeout.
      *
-     * @param timeout timeout
+     * @param timeout total timeout in seconds
      * @return this
      */
     public Postcard setTimeout(int timeout) {
@@ -146,6 +150,26 @@ public final class Postcard extends RouteMeta {
      */
     public Object navigation(Context context, NavigationCallback callback) {
         return ARouter.getInstance().navigation(context, this, -1, callback);
+    }
+
+    /**
+     * Navigation to the route with a caller-owned activity launcher.
+     *
+     * <p>The launcher is invoked on the main thread after route completion, pretreatment, and
+     * interceptors have succeeded. It owns the activity-result registration and result callback;
+     * {@link NavigationCallback#onArrival(Postcard)} only reports that the route was dispatched.</p>
+     * <p>The caller also owns Activity Result API launch options; {@link #withOptionsCompat}
+     * applies only to ARouter's built-in launch path.</p>
+     *
+     * @param context  context used for route completion and pretreatment, or {@code null} to use
+     *                 the application context
+     * @param launcher caller-owned launcher, such as an adapter around AndroidX
+     *                 {@code ActivityResultLauncher<Intent>}
+     * @param callback navigation lifecycle callback, or {@code null}
+     * @return provider or fragment instance for non-activity routes; otherwise {@code null}
+     */
+    public Object navigation(Context context, NavigationLauncher launcher, NavigationCallback callback) {
+        return ARouter.getInstance().navigation(context, this, launcher, callback);
     }
 
     /**
@@ -221,7 +245,7 @@ public final class Postcard extends RouteMeta {
     }
 
     /**
-     * Set object value, the value will be convert to string by 'Fastjson'
+     * Set object value. The registered serialization service converts it to a string.
      *
      * @param key   a String, or null
      * @param value a Object, or null
@@ -473,6 +497,58 @@ public final class Postcard extends RouteMeta {
     }
 
     /**
+     * Inserts a String array value into the mapping of this Bundle, replacing
+     * any existing value for the given key.  Either key or value may be null.
+     *
+     * @param key   a String, or null
+     * @param value a String array object, or null
+     * @return current
+     */
+    public Postcard withStringArray(@Nullable String key, @Nullable String[] value) {
+        mBundle.putStringArray(key, value);
+        return this;
+    }
+
+    /**
+     * Inserts an int array value into the mapping of this Bundle, replacing
+     * any existing value for the given key.  Either key or value may be null.
+     *
+     * @param key   a String, or null
+     * @param value an int array object, or null
+     * @return current
+     */
+    public Postcard withIntArray(@Nullable String key, @Nullable int[] value) {
+        mBundle.putIntArray(key, value);
+        return this;
+    }
+
+    /**
+     * Inserts a long array value into the mapping of this Bundle, replacing
+     * any existing value for the given key.  Either key or value may be null.
+     *
+     * @param key   a String, or null
+     * @param value a long array object, or null
+     * @return current
+     */
+    public Postcard withLongArray(@Nullable String key, @Nullable long[] value) {
+        mBundle.putLongArray(key, value);
+        return this;
+    }
+
+    /**
+     * Inserts a double array value into the mapping of this Bundle, replacing
+     * any existing value for the given key.  Either key or value may be null.
+     *
+     * @param key   a String, or null
+     * @param value a double array object, or null
+     * @return current
+     */
+    public Postcard withDoubleArray(@Nullable String key, @Nullable double[] value) {
+        mBundle.putDoubleArray(key, value);
+        return this;
+    }
+
+    /**
      * Inserts a byte array value into the mapping of this Bundle, replacing
      * any existing value for the given key.  Either key or value may be null.
      *
@@ -495,6 +571,19 @@ public final class Postcard extends RouteMeta {
      */
     public Postcard withShortArray(@Nullable String key, @Nullable short[] value) {
         mBundle.putShortArray(key, value);
+        return this;
+    }
+
+    /**
+     * Inserts a boolean array value into the mapping of this Bundle, replacing
+     * any existing value for the given key.  Either key or value may be null.
+     *
+     * @param key   a String, or null
+     * @param value a boolean array object, or null
+     * @return current
+     */
+    public Postcard withBooleanArray(@Nullable String key, @Nullable boolean[] value) {
+        mBundle.putBooleanArray(key, value);
         return this;
     }
 

@@ -1,0 +1,422 @@
+name: Build
+
+on:
+  push:
+    branches: [master, develop]
+  pull_request:
+    branches: [master, develop]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  legacy-build:
+    name: Legacy build (JDK 8 / Android 29)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up JDK 17 for Android SDK tools
+        uses: actions/setup-java@dd06d9cba3e5552c54d9f8ea23572deb30010f7c # v6.0.0
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@40fd30fb8d7440372e1316f5d1809ec01dcd3699 # v4
+
+      - name: Install legacy Android SDK packages
+        run: sdkmanager "platforms;android-29" "build-tools;29.0.2"
+
+      - name: Set up JDK 8 for the build
+        uses: actions/setup-java@dd06d9cba3e5552c54d9f8ea23572deb30010f7c # v6.0.0
+        with:
+          distribution: temurin
+          java-version: '8'
+          cache: gradle
+
+      - name: Build local Gradle plugin
+        run: ./gradlew --no-daemon --stacktrace :arouter-gradle-plugin:build
+
+      - name: Build libraries, compiler, and demo with local plugin
+        run: >-
+          ./gradlew --no-daemon --stacktrace -Parouter.useLocalRegisterPlugin
+          :arouter-annotation:build
+          :arouter-compiler:build
+          :arouter-api:testDebugUnitTest
+          :arouter-api:assemble
+          assembleDebug
+
+      - name: Verify KAPT route documentation
+        run: test -s module-kotlin/build/generated/source/kapt/debug/com/alibaba/android/arouter/docs/arouter-map-of-modulekotlin.json
+
+  gradle-plugin-compatibility:
+    name: Gradle plugin (${{ matrix.label }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: AGP 7.3 / legacy Transform
+            agp: 7.3.1
+            jdk: '11'
+            wrapper: gradle-wrapper-7.4.properties
+            pipeline: legacy
+            configuration_cache: 'false'
+            compile_sdk: '33'
+            build_tools: 33.0.2
+          - label: AGP 7.4 / Scoped Artifacts
+            agp: 7.4.2
+            jdk: '11'
+            wrapper: gradle-wrapper.properties
+            pipeline: scoped
+            configuration_cache: 'true'
+            compile_sdk: '33'
+            build_tools: 33.0.2
+          - label: AGP 8.2 / Scoped Artifacts
+            agp: 8.2.2
+            jdk: '17'
+            wrapper: gradle-wrapper-8.2.properties
+            pipeline: scoped
+            configuration_cache: 'true'
+            compile_sdk: '34'
+            build_tools: 34.0.0
+          - label: AGP 9.3 / Scoped Artifacts
+            agp: 9.3.2
+            jdk: '17'
+            wrapper: gradle-wrapper-9.5.properties
+            pipeline: scoped
+            configuration_cache: 'true'
+            compile_sdk: '36'
+            build_tools: 36.0.0
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up JDK 17 for Android SDK tools
+        uses: actions/setup-java@dd06d9cba3e5552c54d9f8ea23572deb30010f7c # v6.0.0
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@40fd30fb8d7440372e1316f5d1809ec01dcd3699 # v4
+
+      - name: Install Android SDK packages
+        run: >-
+          sdkmanager
+          "platforms;android-29" "build-tools;29.0.2"
+          "platforms;android-33" "build-tools;33.0.2"
+          "platforms;android-34" "build-tools;34.0.0"
+          "platforms;android-36" "build-tools;36.0.0"
+
+      - name: Set up JDK 8 for local ARouter artifacts
+        uses: actions/setup-java@dd06d9cba3e5552c54d9f8ea23572deb30010f7c # v6.0.0
+        with:
+          distribution: temurin
+          java-version: '8'
+          cache: gradle
+
+      - name: Stage current ARouter artifacts
+        run: >-
+          ./gradlew --no-daemon --stacktrace
+          :arouter-annotation:installLocally
+          :arouter-compiler:installLocally
+          :arouter-api:installLocally
+          :arouter-gradle-plugin:installLocally
+
+      - name: Install AndroidX verification tools
+        if: matrix.agp == '7.4.2'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends ripgrep unzip binutils
+
+      - name: Verify native AndroidX dependency contract
+        if: matrix.agp == '7.4.2'
+        run: ./gradle/verify-androidx.sh
+
+      - name: Set up matrix JDK
+        uses: actions/setup-java@dd06d9cba3e5552c54d9f8ea23572deb30010f7c # v6.0.0
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.jdk }}
+          cache: gradle
+
+      - name: Verify route transforms and variant isolation
+        env:
+          AROUTER_AGP_VERSION: ${{ matrix.agp }}
+          AROUTER_GRADLE_WRAPPER_PROPERTIES: ${{ matrix.wrapper }}
+          AROUTER_PLUGIN_PIPELINE: ${{ matrix.pipeline }}
+          AROUTER_CONFIGURATION_CACHE: ${{ matrix.configuration_cache }}
+          AROUTER_COMPILE_SDK: ${{ matrix.compile_sdk }}
+          AROUTER_BUILD_TOOLS: ${{ matrix.build_tools }}
+        run: ./gradle/verify-configuration-cache.sh
+
+      - name: Verify KAPT incremental processing with Room 2.4.3
+        if: matrix.agp == '7.4.2'
+        run: ./gradle/verify-kapt-room.sh
+
+  device-tests:
+    name: Device tests (${{ matrix.label }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: API 21 / Debug
+            api: 21
+            build_type: debug
+            consumer: false
+          - label: API 21 / Release R8
+            api: 21
+            build_type: release
+            consumer: false
+          - label: API 34 / Debug
+            api: 34
+            build_type: debug
+            consumer: false
+          - label: API 34 / Release R8
+            api: 34
+            build_type: release
+            consumer: false
+          - label: API 21 / minimum AndroidX consumer / Debug and R8
+            api: 21
+            build_type: consumer
+            consumer: true
+            min_sdk: '14'
+            core_version: '1.0.2'
+            fragment_version: '1.0.0'
+          - label: API 34 / upgraded AndroidX consumer / Debug and R8
+            api: 34
+            build_type: consumer
+            consumer: true
+            min_sdk: '23'
+            core_version: '1.17.0'
+            fragment_version: '1.8.9'
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up JDK 8 for local ARouter artifacts
+        id: java8
+        uses: actions/setup-java@dd06d9cba3e5552c54d9f8ea23572deb30010f7c # v6.0.0
+        with:
+          distribution: temurin
+          java-version: '8'
+          cache: gradle
+
+      - name: Set up JDK 17 for SDK tools and the consumer fixture
+        uses: actions/setup-java@dd06d9cba3e5552c54d9f8ea23572deb30010f7c # v6.0.0
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@40fd30fb8d7440372e1316f5d1809ec01dcd3699 # v4
+
+      - name: Install build SDK packages
+        run: sdkmanager "platforms;android-29" "build-tools;29.0.2" "platforms;android-36" "build-tools;36.0.0"
+
+      - name: Stage current ARouter artifacts for the consumer fixture
+        if: matrix.consumer
+        env:
+          JAVA_HOME: ${{ steps.java8.outputs.path }}
+        run: >-
+          ./gradlew --no-daemon --stacktrace
+          :arouter-annotation:installLocally
+          :arouter-compiler:installLocally
+          :arouter-api:installLocally
+          :arouter-gradle-plugin:installLocally
+
+      - name: Enable emulator acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Run complete device tests
+        if: ${{ !matrix.consumer }}
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        env:
+          AROUTER_JAVA8_HOME: ${{ steps.java8.outputs.path }}
+          AROUTER_EXPECT_API: ${{ matrix.api }}
+          AROUTER_TEST_BUILD_TYPE: ${{ matrix.build_type }}
+        with:
+          api-level: ${{ matrix.api }}
+          arch: x86_64
+          target: default
+          disable-animations: true
+          script: env JAVA_HOME="$AROUTER_JAVA8_HOME" ./gradle/verify-device-tests.sh "$AROUTER_TEST_BUILD_TYPE"
+
+      - name: Verify AndroidX consumer without Jetifier
+        if: matrix.consumer
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        env:
+          AROUTER_AGP_VERSION: 9.3.2
+          AROUTER_GRADLE_WRAPPER_PROPERTIES: gradle-wrapper-9.5.properties
+          AROUTER_COMPILE_SDK: '36'
+          AROUTER_BUILD_TOOLS: 36.0.0
+          AROUTER_MIN_SDK: ${{ matrix.min_sdk }}
+          AROUTER_ANDROIDX_CORE_VERSION: ${{ matrix.core_version }}
+          AROUTER_ANDROIDX_FRAGMENT_VERSION: ${{ matrix.fragment_version }}
+          AROUTER_RUN_DEVICE_TESTS: 'true'
+          AROUTER_KEEP_TEST_ROOT: 'true'
+          TMPDIR: ${{ runner.temp }}
+        with:
+          api-level: ${{ matrix.api }}
+          arch: x86_64
+          target: default
+          disable-animations: true
+          script: ./gradle/verify-configuration-cache.sh
+
+      - name: Preserve device reports and R8 mappings
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: device-tests-api-${{ matrix.api }}-${{ matrix.build_type }}
+          retention-days: 14
+          path: |
+            app/build/reports/androidTests/
+            app/build/outputs/androidTest-results/
+            app/build/outputs/mapping/release/
+            arouter-api/build/reports/androidTests/
+            arouter-api/build/outputs/androidTest-results/
+            ${{ runner.temp }}/arouter-gradle-plugin.*/device-*.log
+            ${{ runner.temp }}/arouter-gradle-plugin.*/project/app/build/reports/androidTests/
+            ${{ runner.temp }}/arouter-gradle-plugin.*/project/app/build/outputs/androidTest-results/
+            ${{ runner.temp }}/arouter-gradle-plugin.*/project/app/build/outputs/mapping/
+
+  ksp-consumer:
+    name: KSP2 consumer (AGP ${{ matrix.agp }} / Gradle ${{ matrix.gradle }} / API ${{ matrix.api }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - agp: 8.12.0
+            gradle: '8.13'
+            api: 34
+          - agp: 9.0.0
+            gradle: '9.1.0'
+            api: 34
+          - agp: 9.3.2
+            gradle: '9.5.0'
+            api: 34
+          - agp: 9.3.2
+            gradle: '9.5.0'
+            api: 21
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up JDK 8 for legacy ARouter artifacts
+        id: java8
+        uses: actions/setup-java@dd06d9cba3e5552c54d9f8ea23572deb30010f7c # v6.0.0
+        with:
+          distribution: temurin
+          java-version: '8'
+          cache: gradle
+
+      - name: Set up JDK 17 for KSP and SDK tools
+        uses: actions/setup-java@dd06d9cba3e5552c54d9f8ea23572deb30010f7c # v6.0.0
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@40fd30fb8d7440372e1316f5d1809ec01dcd3699 # v4
+
+      - name: Install build SDK packages
+        run: sdkmanager "platforms;android-29" "build-tools;29.0.2" "platforms;android-36" "build-tools;36.0.0"
+
+      - name: Stage current legacy ARouter artifacts
+        env:
+          JAVA_HOME: ${{ steps.java8.outputs.path }}
+        run: >-
+          ./gradlew --no-daemon --stacktrace
+          :arouter-annotation:installLocally
+          :arouter-compiler:installLocally
+          :arouter-api:installLocally
+          :arouter-gradle-plugin:installLocally
+
+      - name: Enable emulator acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Verify KSP processing and mixed KAPT/KSP Android routing
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        env:
+          AROUTER_AGP_VERSION: ${{ matrix.agp }}
+          AROUTER_EXPECT_API: ${{ matrix.api }}
+          AROUTER_RUN_DEVICE_TESTS: 'true'
+        with:
+          api-level: ${{ matrix.api }}
+          arch: x86_64
+          target: default
+          disable-animations: true
+          script: ./gradle/verify-ksp.sh
+
+      - name: Preserve compiler and consumer verification reports
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ksp2-consumer-agp-${{ matrix.agp }}-api${{ matrix.api }}
+          retention-days: 14
+          path: |
+            arouter-compiler-ksp/build/reports/tests/
+            arouter-compiler-ksp/build/test-results/
+            build/reports/ksp-consumer/run.*/*.log
+            build/reports/ksp-consumer/run.*/*.json
+            build/reports/ksp-consumer/run.*/*.properties
+            build/reports/ksp-consumer/run.*/*.sha256
+            build/reports/ksp-consumer/run.*/input-artifacts/
+            build/reports/ksp-consumer/run.*/project/app/build/reports/androidTests/
+            build/reports/ksp-consumer/run.*/project/app/build/outputs/androidTest-results/
+            build/reports/ksp-consumer/run.*/project/app/build/outputs/mapping/
+
+  idea-plugin:
+    name: IDE navigation plugin (IntelliJ / Android Studio)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@dd06d9cba3e5552c54d9f8ea23572deb30010f7c # v6.0.0
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+
+      - name: Verify Java and Kotlin route navigation
+        run: ./gradle/verify-idea-plugin.sh

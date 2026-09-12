@@ -1,6 +1,7 @@
 package com.alibaba.android.arouter.compiler.processor;
 
 import com.alibaba.android.arouter.compiler.utils.Consts;
+import com.alibaba.android.arouter.compiler.utils.CollectionUtils;
 import com.alibaba.android.arouter.facade.annotation.Interceptor;
 import com.google.auto.service.AutoService;
 import com.squareup.javapoet.ClassName;
@@ -10,8 +11,6 @@ import com.squareup.javapoet.ParameterSpec;
 import com.squareup.javapoet.ParameterizedTypeName;
 import com.squareup.javapoet.TypeSpec;
 import com.squareup.javapoet.WildcardTypeName;
-
-import org.apache.commons.collections4.CollectionUtils;
 
 import java.io.IOException;
 import java.util.Locale;
@@ -164,7 +163,18 @@ public class InterceptorProcessor extends BaseProcessor {
      */
     private boolean verify(Element element) {
         Interceptor interceptor = element.getAnnotation(Interceptor.class);
-        // It must be implement the interface IInterceptor and marked with annotation Interceptor.
-        return null != interceptor && ((TypeElement) element).getInterfaces().contains(iInterceptor);
+        if (interceptor == null) {
+            return false;
+        }
+
+        // Keep the historical direct-implementation requirement, but compare
+        // compiler types semantically. TypeMirror.equals/contains is not stable
+        // across incremental javac rounds.
+        for (TypeMirror interfaceType : ((TypeElement) element).getInterfaces()) {
+            if (types.isSameType(interfaceType, iInterceptor)) {
+                return true;
+            }
+        }
+        return false;
     }
 }

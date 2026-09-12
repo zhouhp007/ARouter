@@ -4,7 +4,7 @@
 
 [English](https://github.com/alibaba/ARouter/blob/master/README.md)
 
-##### [![Join the chat at https://gitter.im/alibaba/ARouter](https://badges.gitter.im/alibaba/ARouter.svg)](https://gitter.im/alibaba/ARouter?utm_source=badge&utm_medium=badge&utm_campaign=pr-badge&utm_content=badge) [![Hex.pm](https://img.shields.io/hexpm/l/plug.svg)](https://www.apache.org/licenses/LICENSE-2.0)
+##### [![Join the chat at https://gitter.im/alibaba/ARouter](https://badges.gitter.im/alibaba/ARouter.svg)](https://gitter.im/alibaba/ARouter?utm_source=badge&utm_medium=badge&utm_campaign=pr-badge&utm_content=badge) [![Hex.pm](https://img.shields.io/hexpm/l/plug.svg)](https://www.apache.org/licenses/LICENSE-2.0) [![Build](https://github.com/alibaba/ARouter/actions/workflows/build.yml/badge.svg?branch=master)](https://github.com/alibaba/ARouter/actions/workflows/build.yml)
 
 ---
 
@@ -16,7 +16,7 @@
 
 #### Demo展示
 
-##### [Demo apk下载](https://github.com/alibaba/ARouter/blob/develop/demo/arouter-demo-1.5.2.apk)、[Demo Gif](https://raw.githubusercontent.com/alibaba/ARouter/master/demo/arouter-demo.gif)
+##### [Demo apk下载](https://github.com/alibaba/ARouter/blob/master/demo/arouter-demo-1.5.2.apk)、[Demo Gif](https://raw.githubusercontent.com/alibaba/ARouter/master/demo/arouter-demo.gif)
 
 #### 一、功能介绍
 1. **支持直接解析标准URL进行跳转，并自动注入参数到目标页面中**
@@ -44,6 +44,14 @@
 4. 跨模块API调用，通过控制反转来做组件解耦
 
 #### 三、基础功能
+当前开发线已原生迁移到 AndroidX。接入方必须启用 `android.useAndroidX=true`，ARouter
+自身不需要 Jetifier。仍使用旧 Support Library 的项目应继续使用 ARouter 1.x，待应用完成
+AndroidX 迁移后再升级。命名空间变化构成源码和二进制兼容边界，因此正式发布时会按大版本
+变更处理。
+
+ARouter 运行库仍保持 `minSdkVersion=14`。示例应用及其中使用 Gson 的 `module-java`
+采用 `minSdkVersion=21`；Gson 不是 ARouter 运行库的依赖。
+
 1. 添加依赖和配置
     ``` gradle
     android {
@@ -56,6 +64,9 @@
             }
         }
     }
+
+    // 当前 AndroidX 开发线必须启用。
+    // gradle.properties: android.useAndroidX=true
 
     dependencies {
         // 替换成最新版本, 需要注意的是api
@@ -77,6 +88,9 @@
         ...
     }
     ```
+
+    同一模块中的静态路由 path 必须唯一。`Route.priority` 会保存在路由元数据中，
+    但它不是覆盖规则，也不会在声明了相同 path 的多个目标中进行选择。
 
 3. 初始化SDK
     ``` java
@@ -106,6 +120,12 @@
     -keep public class com.alibaba.android.arouter.facade.**{*;}
     -keep class * implements com.alibaba.android.arouter.facade.template.ISyringe{*;}
 
+    # 注入器类名由目标类名在运行时拼接得到。
+    # 当前 arouter-api 已自动携带此规则；旧版本或自定义混淆配置仍需手动保留。
+    -keep,allowoptimization,allowshrinking class * {
+        @com.alibaba.android.arouter.facade.annotation.Autowired <fields>;
+    }
+
     # 如果使用了 byType 的方式获取 Service，需添加下面规则，保护接口
     -keep interface * implements com.alibaba.android.arouter.facade.template.IProvider
 
@@ -132,11 +152,15 @@
     进行加载通过 gradle 插件进行自动注册可以缩短初始化时间解决应用加固导致无法直接访问
     dex 文件，初始化失败的问题，需要注意的是，该插件必须搭配 api 1.3.0 以上版本使用！
 
+    Android Gradle Plugin 7.4 及以上版本会使用公开的 Scoped Artifacts API，并支持 Gradle Configuration Cache。更早的 AGP 版本仍使用旧 Transform API，无法保证 Configuration Cache 可靠复用。
+
 7. 使用 IDE 插件导航到目标类 (可选)
 
     在 Android Studio 插件市场中搜索 `ARouter Helper`, 或者直接下载文档上方 `最新版本` 中列出的 `arouter-idea-plugin` zip 安装包手动安装，安装后
-    插件无任何设置，可以在跳转代码的行首找到一个图标 (![navigation](https://raw.githubusercontent.com/alibaba/ARouter/develop/arouter-idea-plugin/src/main/resources/icon/outline_my_location_black_18dp.png))
+    插件无任何设置，可以在跳转代码的行首找到一个图标 (![navigation](https://raw.githubusercontent.com/alibaba/ARouter/master/arouter-idea-plugin/src/main/resources/icon/outline_my_location_black_18dp.png))
     点击该图标，即可跳转到标识了代码中路径的目标类
+
+    当前插件支持 Java 和 Kotlin 中的 `ARouter.getInstance().build(...)` 调用，路径可以是字符串字面量或编译期常量，并可导航到 `@Route` 目标。
 
 #### 四、进阶用法
 1. 通过URL跳转
@@ -253,6 +277,17 @@
     }
     ```
 
+    每次拦截都必须且只能完成一次。需要重定向到登录页时，应先终止原请求；重定向路由通常
+    应绕过同一条拦截器链：
+    ``` java
+    callback.onInterrupt(new IllegalStateException("Login is required"));
+    ARouter.getInstance()
+        .build("/account/login")
+        .greenChannel()
+        .navigation(postcard.getContext());
+    ```
+    如果两个回调都不调用，原导航会一直等待到超时。
+
 4. 处理跳转结果
     ``` java
     // 使用两个参数的navigation方法，可以获取单次跳转的结果
@@ -267,6 +302,10 @@
         ...
         }
     });
+
+    // 在不发起页面跳转的情况下检查当前路由表。
+    // 对应 group 会按需加载；非法路径或当前尚不可用的路径返回 false。
+    boolean available = ARouter.getInstance().hasRoute("/test/1");
     ```
 
 5. 自定义全局降级策略
@@ -412,6 +451,24 @@
     // navigation的第一个参数必须是Activity，第二个参数则是RequestCode
     ARouter.getInstance().build("/home/main", "ap").navigation(this, 5);
 
+    // Activity Result API：在Activity/Fragment中作为字段无条件注册launcher
+    private final ActivityResultLauncher<Intent> resultLauncher =
+        registerForActivityResult(
+            new ActivityResultContracts.StartActivityForResult(),
+            result -> {
+                // 在这里处理result.getResultCode()和result.getData()
+            });
+
+    // ARouter负责生成完整Intent并委托启动；生命周期与结果回调仍由调用方持有
+    ARouter.getInstance()
+        .build("/home/main")
+        .navigation(this, new NavigationLauncher() {
+            @Override
+            public void launch(Intent intent) {
+                resultLauncher.launch(intent);
+            }
+        }, null);
+
     // 直接传递Bundle
     Bundle params = new Bundle();
     ARouter.getInstance()
@@ -419,11 +476,15 @@
         .with(params)
         .navigation();
 
-    // 指定Flag
+    // 任务栈 Flag 的行为取决于启动时使用的 Context。需要在当前任务栈中执行
+    // REORDER_TO_FRONT 时，应显式传入当前 Activity。无 Context 的 navigation() 会使用
+    // Application Context，因此 Android 要求 ARouter 同时添加 FLAG_ACTIVITY_NEW_TASK。
     ARouter.getInstance()
         .build("/home/main")
-        .withFlags();
-        .navigation();
+        .withFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+        .navigation(this);
+
+    // 与直接 startActivity 对比时，必须使用相同的 Context 和最终 Intent flags。
 
     // 获取Fragment
     Fragment fragment = (Fragment) ARouter.getInstance().build("/test/fragment").navigation();
@@ -496,6 +557,7 @@
     ```
 
 5. 生成路由文档
+    使用 `annotationProcessor` 的 Java 模块：
     ``` gradle
     // 更新 build.gradle, 添加参数 AROUTER_GENERATE_DOC = enable
     // 生成的文档路径 : build/generated/source/apt/(debug or release)/com/alibaba/android/arouter/docs/arouter-map-of-${moduleName}.json
@@ -510,6 +572,42 @@
         }
     }
     ```
+
+    Kotlin 模块必须通过 KAPT 传递同一个参数，不能放在 `javaCompileOptions` 中。
+    生成文件位于 `build/generated/source/kapt/<variant>/`。
+    处理器会删除文件名所用模块名中的非字母数字字符（保留 `_`）；例如
+    `module-kotlin` 会生成 `arouter-map-of-modulekotlin.json`。
+    ``` gradle
+    apply plugin: 'kotlin-kapt'
+
+    kapt {
+        arguments {
+            arg("AROUTER_MODULE_NAME", project.name)
+            arg("AROUTER_GENERATE_DOC", "enable")
+        }
+    }
+    ```
+
+    使用 `build.gradle.kts` 时：
+    ``` kotlin
+    plugins {
+        kotlin("kapt")
+    }
+
+    dependencies {
+        implementation("com.alibaba:arouter-api:x.x.x")
+        kapt("com.alibaba:arouter-compiler:x.x.x")
+    }
+
+    kapt {
+        arguments {
+            arg("AROUTER_MODULE_NAME", project.name)
+            arg("AROUTER_GENERATE_DOC", "enable")
+        }
+    }
+    ```
+    不能把这里的 `kapt` 依赖替换成 `annotationProcessor`：javac 处理器不会收到
+    Kotlin 源码上声明的注解。
 
 #### 六、其他
 
@@ -563,6 +661,7 @@
     kapt {
         arguments {
             arg("AROUTER_MODULE_NAME", project.getName())
+            arg("AROUTER_GENERATE_DOC", "enable") // 可选：生成路由文档
         }
     }
 
@@ -572,6 +671,10 @@
         ...
     }
     ```
+
+    仓库另有独立的 [KSP2 开发版编译器](arouter-compiler-ksp/README.md)，支持路由、
+    Provider、Autowired 和 Interceptor，尚未发布。迁移前请确认 Kotlin 字段要求和已验证的
+    工具链组合；完整构建方式和验证范围见该模块文档。
 
 #### 七、Q&A
 
